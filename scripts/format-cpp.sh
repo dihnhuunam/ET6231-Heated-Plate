@@ -5,7 +5,7 @@ set -euo pipefail
 ignore_dirs=(
     './.git'
     './build'
-    './third_party'
+    './thirdparty'
 )
 
 ignore_files=(

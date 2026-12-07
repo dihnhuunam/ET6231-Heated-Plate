@@ -3,3 +3,6 @@
 
 # Local CMake presets
 /CMakeUserPresets.json
+
+# Benchmark output
+/results.csv
