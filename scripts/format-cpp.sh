@@ -6,6 +6,7 @@ ignore_dirs=(
     './.git'
     './build'
     './thirdparty'
+    './.venv'
 )
 
 ignore_files=(

@@ -91,6 +91,7 @@ void HeatedPlate::serial()
     // 4. Run Jacobi iterations until the grid converges.
     double diff{epsilon};
     int iterations{0};
+    differences_.clear();
     const auto start{std::chrono::steady_clock::now()};
 
     while (diff >= epsilon)
@@ -129,6 +130,7 @@ void HeatedPlate::serial()
         }
 
         ++iterations;
+        differences_.push_back(diff);
     }
 
     // 5. Record the result and elapsed time.
@@ -144,4 +146,14 @@ void HeatedPlate::save_result(double boundary_mean, int iterations, double final
 const HeatedPlate::Result &HeatedPlate::result() const
 {
     return result_;
+}
+
+const std::vector<std::vector<double>> &HeatedPlate::temperatures() const
+{
+    return w;
+}
+
+const std::vector<double> &HeatedPlate::differences() const
+{
+    return differences_;
 }

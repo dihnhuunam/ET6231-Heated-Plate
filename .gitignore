@@ -1,8 +1,17 @@
 # CMake build output
 /build/
 
+# Python virtual environment
+/.venv/
+
 # Local CMake presets
 /CMakeUserPresets.json
 
 # Benchmark output
 /results.csv
+/results_*.csv
+/temperature_*.csv
+/convergence_*.csv
+/temperature_distribution_*.png
+/convergence_curve_*.png
+/results/

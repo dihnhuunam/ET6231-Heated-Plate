@@ -35,6 +35,7 @@ class HeatedPlate
     std::vector<std::vector<double>> w; // Current temperatures.
 
     Result result_{M, N, epsilon};
+    std::vector<double> differences_;
 
   public:
     HeatedPlate(int rows, int columns);
@@ -43,6 +44,8 @@ class HeatedPlate
     void start(ComputationMode mode);
 
     const Result &result() const;
+    const std::vector<std::vector<double>> &temperatures() const;
+    const std::vector<double> &differences() const;
 
   private:
     // Solver implementations.
