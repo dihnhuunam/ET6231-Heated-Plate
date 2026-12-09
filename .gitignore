@@ -2,6 +2,9 @@
 /build/
 /.opencl/
 
+# Python virtual environment
+/.venv/
+
 # Local CMake presets
 /CMakeUserPresets.json
 

@@ -17,12 +17,12 @@ clinfo -l
 
 Check that `clinfo -l` lists a PoCL CPU device.
 
-To generate plots, install Python and set up a virtual environment for Matplotlib.
+To generate plots, install Python and set up a virtual environment for Matplotlib from the repository root.
 
 ```sh
 sudo apt install python3 python3-venv
-python3 -m venv "$HOME/.venvs/et6231-heated-plate"
-source "$HOME/.venvs/et6231-heated-plate/bin/activate"
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install 'matplotlib>=3.6'
 ```
 
@@ -101,7 +101,7 @@ Each run prints the path to `results.csv` in a timestamped directory under `buil
 ## Plot the results
 
 ```sh
-source "$HOME/.venvs/et6231-heated-plate/bin/activate"
+source .venv/bin/activate
 python scripts/plot_metrics.py build/release/results/YYYYMMDD_HH_MM_SS
 ```
 
