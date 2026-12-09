@@ -20,10 +20,7 @@ namespace
 {
 constexpr double epsilon{0.001};
 
-// Supported compute modes and the values expanded by each "all" argument.
-constexpr std::array grid_sizes{256, 512};
-constexpr std::array thread_counts{1, 2, 4, 8};
-constexpr std::array<std::string_view, 4> compute_modes{"serial", "opencl", "openmp", "all"};
+constexpr std::array<std::string_view, 3> compute_types{"serial", "opencl", "openmp"};
 
 std::filesystem::path create_results_directory(std::time_t started_at)
 {
@@ -45,27 +42,38 @@ std::filesystem::path create_results_directory(std::time_t started_at)
 
     std::ostringstream timestamp;
     timestamp << std::put_time(local_time, "%Y%m%d_%H_%M_%S");
-    const auto results_dir{executable.parent_path() / "results" / timestamp.str()};
-
-    if (!std::filesystem::create_directories(results_dir, error))
+    const auto results_root{executable.parent_path() / "results"};
+    std::filesystem::create_directories(results_root, error);
+    if (error)
     {
-        std::cerr << "Could not create " << results_dir << ": "
-                  << (error ? error.message() : "directory already exists") << '\n';
+        std::cerr << "Could not create " << results_root << ": " << error.message() << '\n';
         return {};
     }
 
-    return results_dir;
+    // Reserve a separate directory even when two runs start in the same second.
+    const auto base_name{timestamp.str()};
+    for (int suffix{0};; ++suffix)
+    {
+        const auto name{suffix == 0 ? base_name : base_name + "_" + std::to_string(suffix)};
+        const auto results_dir{results_root / name};
+        if (std::filesystem::create_directory(results_dir, error))
+        {
+            return results_dir;
+        }
+        if (error)
+        {
+            std::cerr << "Could not create " << results_dir << ": " << error.message() << '\n';
+            return {};
+        }
+    }
 }
 
-bool write_results_csv(const std::array<const HeatPlate *, 3> &solvers, const std::filesystem::path &results_dir)
+void write_results_rows(std::ostream &csv, const std::array<const HeatPlate *, 3> &solvers, int array_size,
+                        int requested_thread_count)
 {
-    const auto csv_path{results_dir / "results.csv"};
-    std::ofstream csv{csv_path};
-    csv << std::setprecision(std::numeric_limits<double>::max_digits10) << "metric,serial,open_mp,open_cl\n";
-
     // Keep a fixed CSV column for each solver, including solvers skipped for this run.
     const auto write_row = [&](std::string_view name, auto value) {
-        csv << name;
+        csv << requested_thread_count << ',' << name;
         for (const auto *solver : solvers)
         {
             csv << ',';
@@ -80,70 +88,50 @@ bool write_results_csv(const std::array<const HeatPlate *, 3> &solvers, const st
     write_row("execution_time", [](const HeatPlate &plate) { return plate.get_execution_time(); });
 
     // Speedup and efficiency require the Serial timing from this grid.
-    const double serial_time{solvers.front()->get_execution_time()};
+    const HeatPlate &serial{*solvers.front()};
+    const double serial_time{serial.get_execution_time()};
     write_row("speedup", [serial_time](const HeatPlate &plate) { return plate.get_speedup(serial_time); });
     write_row("efficiency", [serial_time](const HeatPlate &plate) { return plate.get_efficiency(serial_time); });
     write_row("thread_count", [](const HeatPlate &plate) { return plate.get_execution_thread_count(); });
 
-    // Closing the file flushes buffered output so any write failure can be reported.
-    csv.close();
-    if (!csv)
-    {
-        std::cerr << "Could not write " << csv_path << '\n';
-        return false;
-    }
+    write_row("array_size", [array_size](const HeatPlate &) { return array_size; });
 
-    std::cout << "Results written to " << csv_path << '\n';
-    return true;
+    // Compare converged grids after timing the solvers. Serial is the reference for both metrics.
+    write_row("maximum_absolute_error", [&serial](const HeatPlate &plate) {
+        return &plate == &serial ? 0.0 : plate.maximum_absolute_error(serial);
+    });
+    csv << std::boolalpha;
+    write_row("bitwise_equality",
+              [&serial](const HeatPlate &plate) { return &plate == &serial || plate.is_bitwise_equal(serial); });
 }
 
-bool run_benchmark(std::string_view compute, int array_size, int thread_count, const HeatPlateSerial &serial,
-                   const std::filesystem::path &results_dir)
+void run_benchmark(std::string_view compute_type, int array_size, int thread_count, const HeatPlateSerial &serial,
+                   std::ostream &csv)
 {
-    const bool run_all{compute == "all"};
-
-    std::optional<HeatPlateOpenMP> open_mp;
-    std::optional<HeatPlateOpenCL> open_cl;
-
-    // Run the selected parallel solvers using the requested thread or work-item count.
-    if (run_all || compute == "openmp")
+    if (compute_type == "openmp")
     {
         std::cout << "Computing OpenMP with " << thread_count << " requested threads ..." << std::endl;
-        open_mp.emplace(array_size, array_size, epsilon, thread_count).compute();
+        HeatPlateOpenMP open_mp{array_size, array_size, epsilon, thread_count};
+        open_mp.compute();
+        write_results_rows(csv, {&serial, &open_mp, nullptr}, array_size, thread_count);
+        return;
     }
 
-    if (run_all || compute == "opencl")
-    {
-        try
-        {
-            std::cout << "Computing OpenCL with " << thread_count << " work-items ..." << std::endl;
-            open_cl.emplace(array_size, array_size, epsilon, thread_count).compute();
-        }
-        catch (const HeatPlateOpenCL::Unavailable &error)
-        {
-            // An explicit OpenCL run requires a device. A combined run can save the other timings.
-            if (!run_all)
-            {
-                throw;
-            }
-
-            std::cerr << error.what() << '\n';
-            open_cl.reset();
-        }
-    }
-
-    // Write solver timings and metrics relative to the Serial baseline.
-    return write_results_csv({&serial, open_mp ? &*open_mp : nullptr, open_cl ? &*open_cl : nullptr}, results_dir);
+    std::cout << "Computing OpenCL with " << thread_count << " work-items ..." << std::endl;
+    HeatPlateOpenCL open_cl{array_size, array_size, epsilon, thread_count};
+    open_cl.compute();
+    write_results_rows(csv, {&serial, nullptr, &open_cl}, array_size, thread_count);
 }
 
 void print_usage(std::ostream &out, std::string_view program)
 {
-    out << "Usage: " << program << " <serial|opencl|openmp|all> <array_size|all> <1|2|4|8|all>\n"
+    out << "Usage: " << program << " <compute_type> <array_size> <thread_counts>\n"
         << "       " << program << " --help\n\n"
-        << "compute        Select a solver or use all to run all three.\n"
-        << "array_size     Square grid side length (at least 3). Use all for 256, 512, 1024, 2048, 4096.\n"
-        << "thread_counts  OpenMP threads or OpenCL work-items. Use all for 1, 2, 4, 8.\n\n"
-        << "Example: " << program << " all 256 all\n";
+        << "compute_type  serial, openmp, or opencl.\n"
+        << "array_size    Square grid side length (integer of at least 3).\n"
+        << "thread_counts A positive integer or a bracketed list of distinct positive integers.\n"
+        << "              Serial always uses one thread.\n\n"
+        << "Example: " << program << " openmp 256 '[1,2, 4, 8]'\n";
 }
 
 std::optional<int> parse_integer(std::string_view argument)
@@ -160,12 +148,49 @@ std::optional<int> parse_integer(std::string_view argument)
 
     return value;
 }
+std::vector<int> parse_thread_counts(std::string_view argument)
+{
+    if (argument.size() < 2 || argument.front() != '[' || argument.back() != ']')
+    {
+        const auto count{parse_integer(argument)};
+        return count && *count > 0 ? std::vector<int>{*count} : std::vector<int>{};
+    }
+
+    argument.remove_prefix(1);
+    argument.remove_suffix(1);
+
+    std::vector<int> counts;
+    constexpr std::string_view whitespace{" \t\r\n"};
+    while (true)
+    {
+        const auto comma{argument.find(',')};
+        auto item{argument.substr(0, comma)};
+        const auto start{item.find_first_not_of(whitespace)};
+        if (start == std::string_view::npos)
+        {
+            return {};
+        }
+
+        item = item.substr(start, item.find_last_not_of(whitespace) - start + 1);
+        const auto count{parse_integer(item)};
+        if (!count || *count <= 0 || std::find(counts.begin(), counts.end(), *count) != counts.end())
+        {
+            return {};
+        }
+        counts.push_back(*count);
+
+        if (comma == std::string_view::npos)
+        {
+            return counts;
+        }
+        argument.remove_prefix(comma + 1);
+    }
+}
 } // namespace
 
 int main(int argc, char *argv[])
 try
 {
-    // 1. Read and validate the compute mode, grid size, and thread count.
     if (argc == 2 && std::string_view{argv[1]} == "--help")
     {
         print_usage(std::cout, argv[0]);
@@ -178,67 +203,56 @@ try
         return 1;
     }
 
-    const std::string_view compute{argv[1]};
-    const std::string_view size_argument{argv[2]};
-    const std::string_view thread_argument{argv[3]};
-
-    const bool all_sizes{size_argument == "all"};
-    const bool all_threads{thread_argument == "all"};
-    const auto array_size{parse_integer(size_argument)};
-    const auto thread_count{parse_integer(thread_argument)};
-
-    const bool valid_compute{std::find(compute_modes.begin(), compute_modes.end(), compute) != compute_modes.end()};
-    const bool valid_size{all_sizes || (array_size && *array_size >= 3)};
-    const bool valid_threads{all_threads || (thread_count && std::find(thread_counts.begin(), thread_counts.end(),
-                                                                       *thread_count) != thread_counts.end())};
-    if (!valid_compute || !valid_size || !valid_threads)
+    const std::string_view compute_type{argv[1]};
+    const auto array_size{parse_integer(argv[2])};
+    const auto thread_counts{parse_thread_counts(argv[3])};
+    const bool valid_compute{std::find(compute_types.begin(), compute_types.end(), compute_type) !=
+                             compute_types.end()};
+    if (!valid_compute || !array_size || *array_size < 3 || thread_counts.empty())
     {
         print_usage(std::cerr, argv[0]);
         return 1;
     }
 
-    // 2. Create one timestamped directory for the entire invocation.
     const auto results_dir{create_results_directory(std::time(nullptr))};
     if (results_dir.empty())
     {
         return 1;
     }
 
-    // 3. Expand each "all" argument into its ordered list of benchmark values.
-    const auto sizes{all_sizes ? std::vector<int>(grid_sizes.begin(), grid_sizes.end())
-                               : std::vector<int>{*array_size}};
-    const auto counts{all_threads ? std::vector<int>(thread_counts.begin(), thread_counts.end())
-                                  : std::vector<int>{*thread_count}};
+    // Reuse one Serial reference across all thread counts for this grid.
+    std::cout << "Grid size: " << *array_size << " x " << *array_size << '\n';
+    std::cout << "Computing Serial ..." << std::endl;
+    HeatPlateSerial serial{*array_size, *array_size, epsilon};
+    serial.compute();
 
-    // 4. Run every grid-size and thread-count combination, with a separate CSV for each.
-    for (const int size : sizes)
+    // Publish one CSV only after every requested configuration finishes.
+    std::ostringstream results;
+    results << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << "requested_thread_count,metric,serial,open_mp,open_cl\n";
+    if (compute_type == "serial")
     {
-        const auto size_dir{all_sizes ? results_dir / ("size_" + std::to_string(size)) : results_dir};
-
-        // Measure the one-thread Serial baseline once for this grid size.
-        std::cout << "Grid size: " << size << " x " << size << '\n';
-        std::cout << "Computing Serial ..." << std::endl;
-        HeatPlateSerial serial{size, size, epsilon};
-        serial.compute();
-
-        for (const int count : counts)
+        write_results_rows(results, {&serial, nullptr, nullptr}, *array_size, 1);
+    }
+    else
+    {
+        for (const int count : thread_counts)
         {
-            const auto run_dir{all_threads ? size_dir / ("threads_" + std::to_string(count)) : size_dir};
-            std::error_code error;
-            std::filesystem::create_directories(run_dir, error);
-            if (error)
-            {
-                std::cerr << "Could not create " << run_dir << ": " << error.message() << '\n';
-                return 1;
-            }
-
-            if (!run_benchmark(compute, size, count, serial, run_dir))
-            {
-                return 1;
-            }
+            run_benchmark(compute_type, *array_size, count, serial, results);
         }
     }
 
+    const auto csv_path{results_dir / "results.csv"};
+    std::ofstream csv{csv_path};
+    csv << results.str();
+    csv.close();
+    if (!csv)
+    {
+        std::cerr << "Could not write " << csv_path << '\n';
+        return 1;
+    }
+
+    std::cout << "Results written to " << csv_path << '\n';
     return 0;
 }
 catch (const std::exception &error)

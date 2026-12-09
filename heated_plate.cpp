@@ -1,6 +1,8 @@
 #include "heated_plate.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 HeatPlate::HeatPlate(int rows, int columns, double epsilon, int thread_count)
@@ -52,6 +54,42 @@ double HeatPlate::get_speedup(double serial_execution_time) const
 double HeatPlate::get_efficiency(double serial_execution_time) const
 {
     return get_speedup(serial_execution_time) / execution_thread_count;
+}
+
+double HeatPlate::maximum_absolute_error(const HeatPlate &reference) const
+{
+    if (M != reference.M || N != reference.N)
+    {
+        throw std::invalid_argument{"Maximum absolute error requires grids of the same size"};
+    }
+
+    double maximum{0.0};
+    for (int row{0}; row < M; ++row)
+    {
+        for (int column{0}; column < N; ++column)
+        {
+            maximum = std::max(maximum, std::fabs(w[row][column] - reference.w[row][column]));
+        }
+    }
+    return maximum;
+}
+
+bool HeatPlate::is_bitwise_equal(const HeatPlate &reference) const
+{
+    if (M != reference.M || N != reference.N)
+    {
+        return false;
+    }
+
+    // Each row stores its doubles contiguously. Compare their bytes, including signed zeros.
+    for (int row{0}; row < M; ++row)
+    {
+        if (std::memcmp(w[row].data(), reference.w[row].data(), w[row].size() * sizeof(double)) != 0)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 void HeatPlate::initialize_temperatures()

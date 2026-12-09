@@ -65,26 +65,34 @@ For a Release build, replace `debug` with `release` in both commands. If the pro
 
 ## 5. Run benchmarks and generate plots
 
-Pass the arguments in the order `compute array_size thread_counts`.
+Pass the arguments in the order `compute_type array_size thread_counts`.
 
 ```bash
 ./build/release/ET6231HeatedPlate serial 256 1
-./build/release/ET6231HeatedPlate openmp 512 4
+./build/release/ET6231HeatedPlate openmp 512 '[1,2, 4, 8]'
 ./build/release/ET6231HeatedPlate opencl 1024 4
-./build/release/ET6231HeatedPlate all 256 all
-./build/release/ET6231HeatedPlate openmp all all
+./build/release/ET6231HeatedPlate --help
 ```
 
-- `compute` selects `serial`, `opencl`, or `openmp`. Use `all` to benchmark all three solvers together and calculate speedup and efficiency against Serial.
-- `array_size` is the side length of the square grid and must be an integer of at least 3. Use `all` to run 256, 512, 1024, 2048, and 4096 in that order.
-- `thread_counts` accepts `1`, `2`, `4`, `8`, or `all`. The count specifies requested threads for OpenMP and work-items for OpenCL. Serial always uses one thread.
+- `compute_type` selects `serial`, `openmp`, or `opencl`.
+- `array_size` is the side length of the square grid and must be an integer of at least 3.
+- `thread_counts` accepts one positive integer or a quoted list of distinct positive integers, such as `'[1,2, 4, 8]'`. The benchmark runs counts in the order supplied. The count specifies requested threads for OpenMP and work-items for OpenCL. Serial always uses one thread.
 
-The executable prints the path to each CSV. A grid-size sweep uses one `size_<n>/` directory per size under the timestamped results directory. A thread-count sweep uses one `threads_<n>/` directory per count within that size's results. The benchmark measures Serial once per grid size using one thread and reuses that baseline for every thread count at that size. The CSV includes the Serial baseline and the speedup and efficiency for each solver that ran.
+Each invocation writes one `results.csv` in a timestamped directory next to the executable and prints its path. The `requested_thread_count` column identifies each configuration in the file. For an OpenMP or OpenCL sweep, every configuration uses the same Serial baseline.
 
-To plot a benchmark batch, replace `YYYYMMDD_HH_MM_SS` with the timestamp from the printed paths.
+The CSV compares each converged grid against Serial, including the boundary cells.
+
+- `maximum_absolute_error` is the largest absolute temperature difference across corresponding cells.
+- `bitwise_equality` is `true` only when every corresponding temperature has the same binary representation.
+
+The Serial reference column reports `0` and `true`. Solver timings exclude these comparisons.
+
+To plot a benchmark result or connect all thread-count measurements on the same axes, pass the timestamped directory to the plotting script.
 
 ```bash
 python scripts/plot_metrics.py build/release/results/YYYYMMDD_HH_MM_SS
 ```
 
-The script writes `execution_time.png`, `speedup.png`, and `efficiency.png` for each grid size. For a grid-size sweep, it reads `size_<n>/results.csv` or `size_<n>/threads_*/results.csv` and saves the plots in the corresponding `size_<n>/` directory. Pass a single size directory, such as `size_512/`, to plot just that grid. With `--output-dir`, the script places the size directories under the specified output root. For a batch without size directories, it saves the plots directly in the batch directory by default.
+The script writes `execution_time.png`, `speedup.png`, and `efficiency.png` for each grid size. For previously recorded grid-size sweeps, it also reads `size_<n>/results.csv` or `size_<n>/threads_*/results.csv` and saves the plots in the corresponding `size_<n>/` directory. Pass a single size directory, such as `size_512/`, to plot just that grid. With `--output-dir`, the script places the size directories under the specified output root. For a batch without size directories, it saves the plots directly in the batch directory by default.
+
+When the CSV contains OpenMP or OpenCL comparisons against Serial, the script saves one `comparison.png` table with five columns. The “Thread Count” column shows the recorded OpenMP thread count or OpenCL work-item count. The table is saved in the input directory, beside the first input CSV, or in the directory specified by `--output-dir`.

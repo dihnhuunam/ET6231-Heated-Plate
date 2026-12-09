@@ -14,6 +14,8 @@ class HeatPlate
     [[nodiscard]] int get_execution_thread_count() const;
     [[nodiscard]] double get_speedup(double serial_execution_time) const;
     [[nodiscard]] double get_efficiency(double serial_execution_time) const;
+    [[nodiscard]] double maximum_absolute_error(const HeatPlate &reference) const;
+    [[nodiscard]] bool is_bitwise_equal(const HeatPlate &reference) const;
 
   protected:
     void initialize_temperatures();

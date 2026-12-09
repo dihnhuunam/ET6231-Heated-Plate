@@ -15,9 +15,25 @@ METRICS = {
 }
 
 
-def read_metrics(path, fallback_count):
+def read_runs(path, fallback_count):
+    configs = {}
     with path.open(newline="") as file:
-        rows = {row["metric"]: row for row in csv.DictReader(file)}
+        for row in csv.DictReader(file):
+            requested = row.get("requested_thread_count")
+            count = int(requested) if requested is not None else None
+            if count is not None and count <= 0:
+                raise ValueError("Requested thread count must be greater than zero.")
+            rows = configs.setdefault(count, {})
+            metric = row["metric"]
+            if metric in rows:
+                raise ValueError(f"Duplicate metric {metric!r} for requested thread count {count}.")
+            rows[metric] = row
+    if not configs:
+        raise ValueError("No benchmark results.")
+    return [read_metrics(rows, fallback_count, count) for count, rows in configs.items()]
+
+
+def read_metrics(rows, fallback_count, requested_count):
     metrics = {}
     for implementation in IMPLEMENTATIONS:
         values = {}
@@ -25,6 +41,16 @@ def read_metrics(path, fallback_count):
             value = (rows[metric][implementation] or "").strip()
             if value:
                 values[metric] = float(value)
+        if implementation != "serial":
+            error = (rows.get("maximum_absolute_error", {}).get(implementation) or "").strip()
+            if error:
+                values["maximum_absolute_error"] = float(error)
+
+            equality = (rows.get("bitwise_equality", {}).get(implementation) or "").strip().lower()
+            if equality:
+                if equality not in ("true", "false"):
+                    raise ValueError(f"Invalid bitwise equality for {implementation}: {equality!r}.")
+                values["bitwise_equality"] = equality == "true"
         if not values:
             continue
         recorded_count = (rows.get("thread_count", {}).get(implementation) or "").strip()
@@ -33,8 +59,57 @@ def read_metrics(path, fallback_count):
             raise ValueError(f"Missing thread count for {implementation}. Pass --run PROCESSORS CSV for this older CSV.")
         if count <= 0:
             raise ValueError(f"Invalid thread count {count} for {implementation}.")
-        metrics[implementation] = (count, values)
-    return metrics
+        values["thread_count"] = count
+        key = count if implementation == "serial" or requested_count is None else requested_count
+        metrics[implementation] = (key, values)
+    size = (rows.get("array_size", {}).get("serial") or "").strip()
+    return int(size) if size else None, metrics
+
+
+def save_comparison_table(groups, output_dir):
+    rows = []
+    for size, (_, runs) in groups:
+        grid = f"{size} × {size}" if size is not None else "Unknown"
+        for implementation in ("open_mp", "open_cl"):
+            for count, values in sorted(runs[implementation].items()):
+                error = values.get("maximum_absolute_error")
+                equality = values.get("bitwise_equality")
+                if error is not None or equality is not None:
+                    comparison = f"{IMPLEMENTATIONS[implementation]} vs Serial"
+                    actual = values["thread_count"]
+                    threads = str(actual) if actual == count else f"{actual} ({count} requested)"
+                    rows.append((grid, comparison, threads, str(error) if error is not None else "—",
+                                 str(equality) if equality is not None else "—"))
+
+    if not rows:
+        return
+
+    from matplotlib.figure import Figure
+
+    figure = Figure(figsize=(10, 0.36 * (len(rows) + 1)), facecolor="white")
+    axes = figure.add_axes((0, 0, 1, 1))
+    axes.set_axis_off()
+    table = axes.table(
+        cellText=rows,
+        colLabels=("Grid Size", "Comparison", "Thread Count", "Max Absolute Error", "Bitwise Equal"),
+        colWidths=(0.15, 0.25, 0.19, 0.24, 0.17),
+        cellLoc="center",
+        bbox=(0.03, 0.02, 0.94, 0.96),
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(10)
+    for (row, column), cell in table.get_celld().items():
+        cell.set_edgecolor("#d0d7de")
+        if row == 0:
+            cell.set_facecolor("#243447")
+            cell.get_text().set(color="white", weight="bold")
+        else:
+            cell.set_facecolor("#f3f6f9" if row % 2 == 0 else "white")
+            if column == 1:
+                cell.get_text().set_ha("left")
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    figure.savefig(output_dir / "comparison.png", dpi=180)
 
 
 def plot_metrics(runs, output_dir, grid_size=None):
@@ -55,7 +130,7 @@ def plot_metrics(runs, output_dir, grid_size=None):
 
         if grid_size is not None:
             title = f"{title} ({grid_size} × {grid_size})"
-        axes.set(title=title, xlabel="The number of processors", ylabel=ylabel)
+        axes.set(title=title, xlabel="Thread / work-item count", ylabel=ylabel)
         axes.set_xticks(ticks)
         axes.set_xlim(0.5, ticks[-1] + 0.5)
         axes.set_ylim(bottom=0)
@@ -66,7 +141,6 @@ def plot_metrics(runs, output_dir, grid_size=None):
         path = output_dir / f"{metric}.png"
         figure.savefig(path, dpi=180)
         plt.close(figure)
-        print(path)
 
 
 def benchmark_csvs(directory):
@@ -87,22 +161,29 @@ def grid_directory(csv_path):
 
 
 def collect_runs(inputs, parser):
-    runs = {implementation: {} for implementation in IMPLEMENTATIONS}
+    groups = {}
     for count_text, filename in inputs:
         try:
             count = int(count_text) if count_text is not None else None
             if count is not None and count <= 0:
                 raise ValueError("Processor count must be greater than zero.")
-            metrics = read_metrics(Path(filename), count)
+            measurements = read_runs(filename, count)
         except (OSError, ValueError, KeyError) as error:
             parser.error(f"Could not read {filename}: {error}")
-        for implementation, (count, values) in metrics.items():
-            series = runs[implementation]
-            if implementation != "serial" and count in series:
-                parser.error(f"Duplicate {implementation} measurements for {count} processors.")
-            series.setdefault(count, values)
+        directory = grid_directory(filename)
+        for size, metrics in measurements:
+            if size is None and directory is not None:
+                size = int(directory.name.split("_", 1)[1])
+            if size not in groups:
+                groups[size] = (filename, {implementation: {} for implementation in IMPLEMENTATIONS})
+            _, runs = groups[size]
+            for implementation, (count, values) in metrics.items():
+                series = runs[implementation]
+                if implementation != "serial" and count in series:
+                    parser.error(f"Duplicate {implementation} measurements for {count} processors.")
+                series.setdefault(count, values)
 
-    return runs
+    return sorted(groups.items(), key=lambda group: group[0] or 0)
 
 
 def main():
@@ -127,22 +208,18 @@ def main():
     if not inputs:
         parser.error("Provide a results directory, a CSV, or at least one --run.")
 
-    groups = {}
-    for count, path in inputs:
-        directory = grid_directory(path)
-        size = int(directory.name.split("_", 1)[1]) if directory is not None else None
-        groups.setdefault(size, []).append((count, path))
+    groups = collect_runs(inputs, parser)
+    input_dir = args.input if args.input is not None and args.input.is_dir() else inputs[0][1].parent
+    save_comparison_table(groups, args.output_dir or input_dir)
 
-    for size in sorted(groups, key=lambda size: size if size is not None else 0):
-        group = groups[size]
-        first_csv = group[0][1]
-        if size is not None:
-            output_dir = args.output_dir / f"size_{size}" if args.output_dir else grid_directory(first_csv)
-        else:
-            output_dir = args.output_dir or first_csv.parent
-            if args.output_dir is None and args.input is not None and args.input.is_dir():
-                output_dir = args.input
-        plot_metrics(collect_runs(group, parser), output_dir, size)
+    for size, (first_csv, runs) in groups:
+        directory = grid_directory(first_csv)
+        group_dir = args.input if args.input is not None and args.input.is_dir() else first_csv.parent
+        output_dir = args.output_dir or directory or group_dir
+        if size is not None and (directory is not None or len(groups) > 1):
+            if args.output_dir is not None or directory is None:
+                output_dir = output_dir / f"size_{size}"
+        plot_metrics(runs, output_dir, size)
 
 
 if __name__ == "__main__":
