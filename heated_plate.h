@@ -2,56 +2,45 @@
 
 #include <vector>
 
-enum class ComputationMode
+class HeatPlate
 {
-    SERIAL,
-    OPEN_MP,
-    OPEN_CL
-};
-
-class HeatedPlate
-{
-  public:
-    // Grid settings and metrics from the last completed run.
-    struct Result
-    {
-        int rows;
-        int columns;
-        double tolerance;
-
-        double boundary_mean{0.0};
-        int iterations{0};
-        double final_difference{0.0};
-        double center_temperature{0.0};
-        double elapsed_seconds{0.0};
-    };
-
-  private:
+  protected:
     const int M;
     const int N;
-    static constexpr double epsilon{0.001};
+    const double epsilon;
+    const int thread_count;
 
     std::vector<std::vector<double>> u; // Previous temperatures.
     std::vector<std::vector<double>> w; // Current temperatures.
-
-    Result result_{M, N, epsilon};
-    std::vector<double> differences_;
+    double execution_time{0.0};         // Elapsed seconds from the last completed compute().
 
   public:
-    HeatedPlate(int rows, int columns);
+    HeatPlate(int rows, int columns, double epsilon, int thread_count = 1);
+    virtual ~HeatPlate() = default;
+    virtual void compute() = 0;
 
-    // Run the selected solver and store its result.
-    void start(ComputationMode mode);
+    [[nodiscard]] double get_execution_time() const;
+    [[nodiscard]] double get_speedup(double serial_execution_time) const;
+    [[nodiscard]] double get_efficiency(double serial_execution_time) const;
+};
 
-    const Result &result() const;
-    const std::vector<std::vector<double>> &temperatures() const;
-    const std::vector<double> &differences() const;
+class HeatPlateSerial : public HeatPlate
+{
+  public:
+    using HeatPlate::HeatPlate;
+    void compute() override;
+};
 
-  private:
-    // Solver implementations.
-    void serial();
-    void open_mp();
-    void open_cl();
+class HeatPlateOpenMP : public HeatPlate
+{
+  public:
+    using HeatPlate::HeatPlate;
+    void compute() override;
+};
 
-    void save_result(double boundary_mean, int iterations, double final_difference, double elapsed_seconds);
+class HeatPlateOpenCL : public HeatPlate
+{
+  public:
+    using HeatPlate::HeatPlate;
+    void compute() override;
 };

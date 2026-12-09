@@ -4,47 +4,66 @@
 #include <cmath>
 #include <stdexcept>
 
-HeatedPlate::HeatedPlate(int rows, int columns) : M{rows}, N{columns}
+HeatPlate::HeatPlate(int rows, int columns, double epsilon, int thread_count)
+    : M{rows}, N{columns}, epsilon{epsilon}, thread_count{thread_count}
 {
     if (M < 3 || N < 3)
     {
         throw std::invalid_argument{"Grid must have at least 3 rows and 3 columns"};
     }
 
+    if (!std::isfinite(epsilon) || epsilon <= 0.0)
+    {
+        throw std::invalid_argument{"Epsilon must be finite and greater than zero"};
+    }
+
+    if (thread_count <= 0)
+    {
+        throw std::invalid_argument{"Thread count must be greater than zero"};
+    }
+
     u.assign(M, std::vector<double>(N));
     w = u;
 }
 
-void HeatedPlate::start(ComputationMode mode)
+double HeatPlate::get_execution_time() const
 {
-    switch (mode)
-    {
-    case ComputationMode::SERIAL:
-        serial();
-        break;
-    case ComputationMode::OPEN_MP:
-        open_mp();
-        break;
-    case ComputationMode::OPEN_CL:
-        open_cl();
-        break;
-    default:
-        throw std::invalid_argument{"Unknown computation mode"};
-    }
+    return execution_time;
 }
 
-void HeatedPlate::open_mp()
+double HeatPlate::get_speedup(double serial_execution_time) const
+{
+    if (!std::isfinite(serial_execution_time) || serial_execution_time <= 0.0)
+    {
+        throw std::invalid_argument{"Serial execution time must be finite and greater than zero"};
+    }
+    if (execution_time <= 0.0)
+    {
+        throw std::logic_error{"A positive execution time is required to compute speedup"};
+    }
+
+    return serial_execution_time / execution_time;
+}
+
+double HeatPlate::get_efficiency(double serial_execution_time) const
+{
+    return get_speedup(serial_execution_time) / thread_count;
+}
+
+void HeatPlateOpenMP::compute()
 {
     throw std::logic_error{"OpenMP computation is not implemented"};
 }
 
-void HeatedPlate::open_cl()
+void HeatPlateOpenCL::compute()
 {
     throw std::logic_error{"OpenCL computation is not implemented"};
 }
 
-void HeatedPlate::serial()
+void HeatPlateSerial::compute()
 {
+    const auto start_time{std::chrono::steady_clock::now()};
+
     // 1. Set the boundary temperatures.
     // Left and right boundaries
     for (int i{1}; i < M - 1; i++)
@@ -90,9 +109,6 @@ void HeatedPlate::serial()
 
     // 4. Run Jacobi iterations until the grid converges.
     double diff{epsilon};
-    int iterations{0};
-    differences_.clear();
-    const auto start{std::chrono::steady_clock::now()};
 
     while (diff >= epsilon)
     {
@@ -128,32 +144,7 @@ void HeatedPlate::serial()
                 }
             }
         }
-
-        ++iterations;
-        differences_.push_back(diff);
     }
-
-    // 5. Record the result and elapsed time.
-    const auto end{std::chrono::steady_clock::now()};
-    save_result(mean, iterations, diff, std::chrono::duration<double>(end - start).count());
-}
-
-void HeatedPlate::save_result(double boundary_mean, int iterations, double final_difference, double elapsed_seconds)
-{
-    result_ = {M, N, epsilon, boundary_mean, iterations, final_difference, w[M / 2][N / 2], elapsed_seconds};
-}
-
-const HeatedPlate::Result &HeatedPlate::result() const
-{
-    return result_;
-}
-
-const std::vector<std::vector<double>> &HeatedPlate::temperatures() const
-{
-    return w;
-}
-
-const std::vector<double> &HeatedPlate::differences() const
-{
-    return differences_;
+    const auto elapsed{std::chrono::steady_clock::now() - start_time};
+    execution_time = std::chrono::duration<double>{elapsed}.count();
 }
