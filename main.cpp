@@ -105,33 +105,74 @@ void write_results_rows(std::ostream &csv, const std::array<const HeatPlate *, 3
               [&serial](const HeatPlate &plate) { return &plate == &serial || plate.is_bitwise_equal(serial); });
 }
 
-void run_benchmark(std::string_view compute_type, int array_size, int thread_count, const HeatPlateSerial &serial,
-                   std::ostream &csv)
+void run_benchmark(const std::vector<std::string_view> &selected_types, int array_size, int thread_count,
+                   const HeatPlateSerial &serial, std::ostream &csv)
 {
-    if (compute_type == "openmp")
+    std::optional<HeatPlateOpenMP> open_mp;
+    std::optional<HeatPlateOpenCL> open_cl;
+    for (const auto compute_type : selected_types)
     {
-        std::cout << "Computing OpenMP with " << thread_count << " requested threads ..." << std::endl;
-        HeatPlateOpenMP open_mp{array_size, array_size, epsilon, thread_count};
-        open_mp.compute();
-        write_results_rows(csv, {&serial, &open_mp, nullptr}, array_size, thread_count);
-        return;
+        if (compute_type == "openmp")
+        {
+            std::cout << "Computing OpenMP with " << thread_count << " requested threads ..." << std::endl;
+            open_mp.emplace(array_size, array_size, epsilon, thread_count).compute();
+        }
+        else
+        {
+            std::cout << "Computing OpenCL with " << thread_count << " work-items ..." << std::endl;
+            open_cl.emplace(array_size, array_size, epsilon, thread_count).compute();
+        }
     }
-
-    std::cout << "Computing OpenCL with " << thread_count << " work-items ..." << std::endl;
-    HeatPlateOpenCL open_cl{array_size, array_size, epsilon, thread_count};
-    open_cl.compute();
-    write_results_rows(csv, {&serial, nullptr, &open_cl}, array_size, thread_count);
+    write_results_rows(csv, {&serial, open_mp ? &*open_mp : nullptr, open_cl ? &*open_cl : nullptr}, array_size,
+                       thread_count);
 }
 
 void print_usage(std::ostream &out, std::string_view program)
 {
     out << "Usage: " << program << " <compute_type> <array_size> <thread_counts>\n"
         << "       " << program << " --help\n\n"
-        << "compute_type  serial, openmp, or opencl.\n"
+        << "compute_type  serial, openmp, opencl, or a list containing both parallel solvers.\n"
         << "array_size    Square grid side length (integer of at least 3).\n"
         << "thread_counts A positive integer or a bracketed list of distinct positive integers.\n"
         << "              Serial always uses one thread.\n\n"
-        << "Example: " << program << " openmp 256 '[1,2, 4, 8]'\n";
+        << "Example: " << program << " '[opencl,openmp]' 256 '[1,2, 4, 8]'\n";
+}
+
+std::string_view trim_whitespace(std::string_view item)
+{
+    constexpr std::string_view whitespace{" \t\r\n"};
+    const auto start{item.find_first_not_of(whitespace)};
+    if (start == std::string_view::npos)
+    {
+        return {};
+    }
+    return item.substr(start, item.find_last_not_of(whitespace) - start + 1);
+}
+
+std::vector<std::string_view> parse_compute_types(std::string_view argument)
+{
+    if (std::find(compute_types.begin(), compute_types.end(), argument) != compute_types.end())
+    {
+        return {argument};
+    }
+    if (argument.size() < 2 || argument.front() != '[' || argument.back() != ']')
+    {
+        return {};
+    }
+
+    const auto list{argument.substr(1, argument.size() - 2)};
+    const auto comma{list.find(',')};
+    if (comma == std::string_view::npos)
+    {
+        return {};
+    }
+    const auto first{trim_whitespace(list.substr(0, comma))};
+    const auto second{trim_whitespace(list.substr(comma + 1))};
+    if ((first == "opencl" && second == "openmp") || (first == "openmp" && second == "opencl"))
+    {
+        return {first, second};
+    }
+    return {};
 }
 
 std::optional<int> parse_integer(std::string_view argument)
@@ -160,18 +201,15 @@ std::vector<int> parse_thread_counts(std::string_view argument)
     argument.remove_suffix(1);
 
     std::vector<int> counts;
-    constexpr std::string_view whitespace{" \t\r\n"};
     while (true)
     {
         const auto comma{argument.find(',')};
-        auto item{argument.substr(0, comma)};
-        const auto start{item.find_first_not_of(whitespace)};
-        if (start == std::string_view::npos)
+        const auto item{trim_whitespace(argument.substr(0, comma))};
+        if (item.empty())
         {
             return {};
         }
 
-        item = item.substr(start, item.find_last_not_of(whitespace) - start + 1);
         const auto count{parse_integer(item)};
         if (!count || *count <= 0 || std::find(counts.begin(), counts.end(), *count) != counts.end())
         {
@@ -203,12 +241,10 @@ try
         return 1;
     }
 
-    const std::string_view compute_type{argv[1]};
+    const auto selected_types{parse_compute_types(argv[1])};
     const auto array_size{parse_integer(argv[2])};
     const auto thread_counts{parse_thread_counts(argv[3])};
-    const bool valid_compute{std::find(compute_types.begin(), compute_types.end(), compute_type) !=
-                             compute_types.end()};
-    if (!valid_compute || !array_size || *array_size < 3 || thread_counts.empty())
+    if (selected_types.empty() || !array_size || *array_size < 3 || thread_counts.empty())
     {
         print_usage(std::cerr, argv[0]);
         return 1;
@@ -230,7 +266,7 @@ try
     std::ostringstream results;
     results << std::setprecision(std::numeric_limits<double>::max_digits10)
             << "requested_thread_count,metric,serial,open_mp,open_cl\n";
-    if (compute_type == "serial")
+    if (selected_types.front() == "serial")
     {
         write_results_rows(results, {&serial, nullptr, nullptr}, *array_size, 1);
     }
@@ -238,7 +274,7 @@ try
     {
         for (const int count : thread_counts)
         {
-            run_benchmark(compute_type, *array_size, count, serial, results);
+            run_benchmark(selected_types, *array_size, count, serial, results);
         }
     }
 
