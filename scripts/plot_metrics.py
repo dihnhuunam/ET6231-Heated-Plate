@@ -68,15 +68,24 @@ def plot_metrics(runs, output_dir):
 
 def main():
     parser = argparse.ArgumentParser(description="Plot HeatedPlate metrics from benchmark CSV files.")
-    parser.add_argument("input", nargs="?", type=Path, help="results directory or CSV")
+    parser.add_argument("input", nargs="?", type=Path, help="results directory, benchmark batch directory, or CSV")
     parser.add_argument("--run", nargs=2, action="append", default=[], metavar=("PROCESSORS", "CSV"))
     parser.add_argument("--output-dir", type=Path, help="defaults to the input directory or first CSV directory")
     args = parser.parse_args()
 
     inputs = args.run
+    input_dir = None
     if args.input is not None:
-        csv_path = args.input / "results.csv" if args.input.is_dir() else args.input
-        inputs = [(None, csv_path), *inputs]
+        if args.input.is_dir():
+            input_dir = args.input
+            csv_path = input_dir / "results.csv"
+            paths = [csv_path] if csv_path.is_file() else sorted(input_dir.glob("threads_*/results.csv"))
+            if not paths:
+                parser.error(f"No benchmark CSV files found in {input_dir}.")
+            inputs = [(None, path) for path in paths] + inputs
+        else:
+            input_dir = args.input.parent
+            inputs = [(None, args.input), *inputs]
     if not inputs:
         parser.error("Provide a results directory, a CSV, or at least one --run.")
 
@@ -95,7 +104,7 @@ def main():
                 parser.error(f"Duplicate {implementation} measurements for {count} processors.")
             series.setdefault(count, values)
 
-    plot_metrics(runs, args.output_dir or Path(inputs[0][1]).parent)
+    plot_metrics(runs, args.output_dir or input_dir or Path(inputs[0][1]).parent)
 
 
 if __name__ == "__main__":
