@@ -4,7 +4,19 @@
 
 class HeatPlate
 {
+  public:
+    HeatPlate(int rows, int columns, double epsilon, int thread_count = 1);
+    virtual ~HeatPlate() = default;
+    virtual void compute() = 0;
+
+    [[nodiscard]] double get_execution_time() const;
+    [[nodiscard]] int get_execution_thread_count() const;
+    [[nodiscard]] double get_speedup(double serial_execution_time) const;
+    [[nodiscard]] double get_efficiency(double serial_execution_time) const;
+
   protected:
+    void initialize_temperatures();
+
     const int M;
     const int N;
     const double epsilon;
@@ -13,15 +25,7 @@ class HeatPlate
     std::vector<std::vector<double>> u; // Previous temperatures.
     std::vector<std::vector<double>> w; // Current temperatures.
     double execution_time{0.0};         // Elapsed seconds from the last completed compute().
-
-  public:
-    HeatPlate(int rows, int columns, double epsilon, int thread_count = 1);
-    virtual ~HeatPlate() = default;
-    virtual void compute() = 0;
-
-    [[nodiscard]] double get_execution_time() const;
-    [[nodiscard]] double get_speedup(double serial_execution_time) const;
-    [[nodiscard]] double get_efficiency(double serial_execution_time) const;
+    int execution_thread_count{1};
 };
 
 class HeatPlateSerial : public HeatPlate

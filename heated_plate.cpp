@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <omp.h>
 #include <stdexcept>
 
 HeatPlate::HeatPlate(int rows, int columns, double epsilon, int thread_count)
@@ -31,6 +32,11 @@ double HeatPlate::get_execution_time() const
     return execution_time;
 }
 
+int HeatPlate::get_execution_thread_count() const
+{
+    return execution_thread_count;
+}
+
 double HeatPlate::get_speedup(double serial_execution_time) const
 {
     if (!std::isfinite(serial_execution_time) || serial_execution_time <= 0.0)
@@ -47,23 +53,11 @@ double HeatPlate::get_speedup(double serial_execution_time) const
 
 double HeatPlate::get_efficiency(double serial_execution_time) const
 {
-    return get_speedup(serial_execution_time) / thread_count;
+    return get_speedup(serial_execution_time) / execution_thread_count;
 }
 
-void HeatPlateOpenMP::compute()
+void HeatPlate::initialize_temperatures()
 {
-    throw std::logic_error{"OpenMP computation is not implemented"};
-}
-
-void HeatPlateOpenCL::compute()
-{
-    throw std::logic_error{"OpenCL computation is not implemented"};
-}
-
-void HeatPlateSerial::compute()
-{
-    const auto start_time{std::chrono::steady_clock::now()};
-
     // 1. Set the boundary temperatures.
     // Left and right boundaries
     for (int i{1}; i < M - 1; i++)
@@ -106,6 +100,12 @@ void HeatPlateSerial::compute()
             w[i][j] = mean;
         }
     }
+}
+
+void HeatPlateSerial::compute()
+{
+    const auto start_time{std::chrono::steady_clock::now()};
+    initialize_temperatures();
 
     // 4. Run Jacobi iterations until the grid converges.
     double diff{epsilon};
@@ -147,4 +147,65 @@ void HeatPlateSerial::compute()
     }
     const auto elapsed{std::chrono::steady_clock::now() - start_time};
     execution_time = std::chrono::duration<double>{elapsed}.count();
+}
+
+void HeatPlateOpenMP::compute()
+{
+    const auto start_time{std::chrono::steady_clock::now()};
+    initialize_temperatures();
+
+    double diff{0.0};
+    bool converged{false};
+    int actual_thread_count{1};
+
+    // Reuse the same OpenMP team for all Jacobi iterations.
+#pragma omp parallel num_threads(thread_count)
+    {
+        // Record the actual team size for efficiency calculations.
+#pragma omp single nowait
+        actual_thread_count = omp_get_num_threads();
+
+        do
+        {
+            // Copy the grid row by row. The implicit barrier completes the snapshot before any update.
+#pragma omp for schedule(static)
+            for (int i = 0; i < M; ++i)
+            {
+                for (int j{0}; j < N; ++j)
+                {
+                    u[i][j] = w[i][j];
+                }
+            }
+
+            // Update interior cells from the snapshot and reduce the largest change across threads.
+#pragma omp for schedule(static) reduction(max : diff)
+            for (int i = 1; i < M - 1; ++i)
+            {
+                for (int j{1}; j < N - 1; ++j)
+                {
+                    w[i][j] = (u[i - 1][j] + u[i + 1][j] + u[i][j - 1] + u[i][j + 1]) / 4.0;
+                    const double change{std::fabs(w[i][j] - u[i][j])};
+                    if (change > diff)
+                    {
+                        diff = change;
+                    }
+                }
+            }
+
+            // One thread checks convergence and resets diff. The implicit barrier shares the decision with the team.
+#pragma omp single
+            {
+                converged = diff < epsilon;
+                diff = 0.0;
+            }
+        } while (!converged);
+    }
+
+    execution_thread_count = actual_thread_count;
+    execution_time = std::chrono::duration<double>{std::chrono::steady_clock::now() - start_time}.count();
+}
+
+void HeatPlateOpenCL::compute()
+{
+    throw std::logic_error{"OpenCL computation is not implemented"};
 }
