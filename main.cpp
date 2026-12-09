@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -44,24 +45,29 @@ std::filesystem::path create_results_directory(std::time_t started_at)
     return results_dir;
 }
 
-bool write_results_csv(const HeatPlateSerial &serial, const HeatPlateOpenMP *open_mp,
-                       const std::filesystem::path &results_dir)
+bool write_results_csv(const std::array<const HeatPlate *, 3> &solvers, const std::filesystem::path &results_dir)
 {
     const auto csv_path{results_dir / "results.csv"};
-    const double serial_time{serial.get_execution_time()};
     std::ofstream csv{csv_path};
     csv << std::setprecision(std::numeric_limits<double>::max_digits10) << "metric,serial,open_mp,open_cl\n";
-    const auto write_row = [&](std::string_view name, auto value) {
-        csv << name << ',' << value(serial) << ',';
-        if (open_mp)
+    const auto write_row = [&](std::string_view name, auto value, bool available = true) {
+        csv << name;
+        for (const auto *solver : solvers)
         {
-            csv << value(*open_mp);
+            csv << ',';
+            if (available && solver)
+            {
+                csv << value(*solver);
+            }
         }
-        csv << ",\n";
+        csv << '\n';
     };
+    const auto *serial{solvers.front()};
+    const double serial_time{serial ? serial->get_execution_time() : 0.0};
     write_row("execution_time", [](const HeatPlate &plate) { return plate.get_execution_time(); });
-    write_row("speedup", [serial_time](const HeatPlate &plate) { return plate.get_speedup(serial_time); });
-    write_row("efficiency", [serial_time](const HeatPlate &plate) { return plate.get_efficiency(serial_time); });
+    write_row("speedup", [serial_time](const HeatPlate &plate) { return plate.get_speedup(serial_time); }, serial);
+    write_row(
+        "efficiency", [serial_time](const HeatPlate &plate) { return plate.get_efficiency(serial_time); }, serial);
     write_row("thread_count", [](const HeatPlate &plate) { return plate.get_execution_thread_count(); });
     csv.close();
     if (!csv)
@@ -74,26 +80,52 @@ bool write_results_csv(const HeatPlateSerial &serial, const HeatPlateOpenMP *ope
     return true;
 }
 
-bool run_benchmark(bool run_open_mp, int thread_count, const std::filesystem::path &results_dir)
+bool run_benchmark(std::string_view method, int thread_count, const std::filesystem::path &results_dir)
 {
     constexpr int M{500};
     constexpr int N{500};
     constexpr double epsilon{0.001};
 
-    HeatPlateSerial serial{M, N, epsilon};
-    std::cout << "Computing Serial ..." << std::endl;
-    serial.compute();
-
-    if (!run_open_mp)
+    std::optional<HeatPlateSerial> serial;
+    if (method == "serial" || method == "all")
     {
-        return write_results_csv(serial, nullptr, results_dir);
+        std::cout << "Computing Serial ..." << std::endl;
+        serial.emplace(M, N, epsilon).compute();
     }
 
-    HeatPlateOpenMP open_mp{M, N, epsilon, thread_count};
-    std::cout << "Computing OpenMP with " << thread_count << " requested threads ..." << std::endl;
-    open_mp.compute();
+    std::optional<HeatPlateOpenMP> open_mp;
+    if (method == "openmp" || method == "all")
+    {
+        std::cout << "Computing OpenMP with " << thread_count << " requested threads ..." << std::endl;
+        open_mp.emplace(M, N, epsilon, thread_count).compute();
+    }
 
-    return write_results_csv(serial, &open_mp, results_dir);
+    std::optional<HeatPlateOpenCL> open_cl;
+    if (method == "opencl" || method == "all")
+    {
+        try
+        {
+            std::cout << "Computing OpenCL with " << thread_count << " work-items ..." << std::endl;
+            open_cl.emplace(M, N, epsilon, thread_count).compute();
+        }
+        catch (const HeatPlateOpenCL::Unavailable &error)
+        {
+            std::cerr << error.what() << '\n';
+            if (method == "opencl")
+            {
+                return false;
+            }
+            open_cl.reset();
+        }
+        catch (const std::runtime_error &error)
+        {
+            std::cerr << error.what() << '\n';
+            return false;
+        }
+    }
+
+    return write_results_csv(
+        {serial ? &*serial : nullptr, open_mp ? &*open_mp : nullptr, open_cl ? &*open_cl : nullptr}, results_dir);
 }
 } // namespace
 
@@ -117,25 +149,15 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    if (method == "opencl" || method == "all")
-    {
-        std::cerr << "OpenCL computation is not implemented.\n";
-        if (method == "opencl")
-        {
-            return 1;
-        }
-    }
-
     const auto results_dir{create_results_directory(std::time(nullptr))};
     if (results_dir.empty())
     {
         return 1;
     }
 
-    const bool run_open_mp{method != "serial"};
     if (!all_threads)
     {
-        return run_benchmark(run_open_mp, threads.front() - '0', results_dir) ? 0 : 1;
+        return run_benchmark(method, threads.front() - '0', results_dir) ? 0 : 1;
     }
 
     for (const int count : thread_counts)
@@ -148,7 +170,7 @@ int main(int argc, char *argv[])
                       << (error ? error.message() : "directory already exists") << '\n';
             return 1;
         }
-        if (!run_benchmark(run_open_mp, count, run_dir))
+        if (!run_benchmark(method, count, run_dir))
         {
             return 1;
         }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdexcept>
 #include <vector>
 
 class HeatPlate
@@ -45,6 +46,12 @@ class HeatPlateOpenMP : public HeatPlate
 class HeatPlateOpenCL : public HeatPlate
 {
   public:
+    class Unavailable : public std::runtime_error
+    {
+      public:
+        using std::runtime_error::runtime_error;
+    };
+
     using HeatPlate::HeatPlate;
     void compute() override;
 };
