@@ -106,3 +106,23 @@ python scripts/plot_metrics.py build/release/results/YYYYMMDD_HH_MM_SS
 ```
 
 Use the directory that contains the `results.csv` printed by the benchmark. The script saves plots for execution time, speedup, and efficiency, plus `comparison.png` when parallel results are present. It also accepts a CSV path directly. Use `--output-dir` to save the images elsewhere.
+
+## Debug benchmark results
+
+The plots below show three metrics for the 256×256 and 512×512 grids.
+
+- **Execution time** shows how many seconds each solver took.
+- **Speedup** shows how many times as fast a solver was as Serial on the same grid. It is calculated by dividing the Serial time by the solver's time.
+- **Efficiency** shows the speedup per thread or work-item. It helps show how much speedup the solver gets from the workers it uses.
+
+### 256×256 grid
+
+| Execution time | Speedup | Efficiency |
+| --- | --- | --- |
+| ![Execution time for the 256×256 grid](images/size_256/execution_time.png) | ![Speedup for the 256×256 grid](images/size_256/speedup.png) | ![Efficiency for the 256×256 grid](images/size_256/efficiency.png) |
+
+### 512×512 grid
+
+| Execution time | Speedup | Efficiency |
+| --- | --- | --- |
+| ![Execution time for the 512×512 grid](images/size_512/execution_time.png) | ![Speedup for the 512×512 grid](images/size_512/speedup.png) | ![Efficiency for the 512×512 grid](images/size_512/efficiency.png) |
