@@ -13,7 +13,7 @@ void HeatPlateOpenMP::compute()
     bool converged{false};
     int actual_thread_count{1};
 
-    // Reuse the same OpenMP team for all Jacobi iterations.
+    // 4. Run Jacobi iterations until the grid converges, reusing the same OpenMP team.
 #pragma omp parallel num_threads(thread_count)
     {
         // Record the actual team size for efficiency calculations.
@@ -22,7 +22,8 @@ void HeatPlateOpenMP::compute()
 
         do
         {
-            // Copy the grid row by row. The implicit barrier completes the snapshot before any update.
+            // 4.1. Save the old temperatures before updating the grid.
+            // The implicit barrier ensures that all threads finish copying before any update.
 #pragma omp for schedule(static)
             for (int i = 0; i < M; ++i)
             {
@@ -32,7 +33,8 @@ void HeatPlateOpenMP::compute()
                 }
             }
 
-            // Update interior cells from the snapshot and reduce the largest change across threads.
+            // 4.2. Average the four neighbors from the old grid.
+            // 4.3. Find the largest temperature change in the same loop using an OpenMP reduction.
 #pragma omp for schedule(static) reduction(max : diff)
             for (int i = 1; i < M - 1; ++i)
             {
@@ -47,7 +49,8 @@ void HeatPlateOpenMP::compute()
                 }
             }
 
-            // One thread checks convergence and resets diff. The implicit barrier shares the decision with the team.
+            // 4.4. Check convergence and reset the largest change for the next iteration.
+            // The implicit barrier shares the decision with the team.
 #pragma omp single
             {
                 converged = diff < epsilon;

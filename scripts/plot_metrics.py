@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import re
 from pathlib import Path
 
 
@@ -36,7 +37,7 @@ def read_metrics(path, fallback_count):
     return metrics
 
 
-def plot_metrics(runs, output_dir):
+def plot_metrics(runs, output_dir, grid_size=None):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -52,6 +53,8 @@ def plot_metrics(runs, output_dir):
                 counts, values = zip(*points)
                 axes.plot(counts, values, marker="o", label=label)
 
+        if grid_size is not None:
+            title = f"{title} ({grid_size} × {grid_size})"
         axes.set(title=title, xlabel="The number of processors", ylabel=ylabel)
         axes.set_xticks(ticks)
         axes.set_xlim(0.5, ticks[-1] + 0.5)
@@ -66,29 +69,24 @@ def plot_metrics(runs, output_dir):
         print(path)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Plot HeatedPlate metrics from benchmark CSV files.")
-    parser.add_argument("input", nargs="?", type=Path, help="results directory, benchmark batch directory, or CSV")
-    parser.add_argument("--run", nargs=2, action="append", default=[], metavar=("PROCESSORS", "CSV"))
-    parser.add_argument("--output-dir", type=Path, help="defaults to the input directory or first CSV directory")
-    args = parser.parse_args()
+def benchmark_csvs(directory):
+    csv_path = directory / "results.csv"
+    if csv_path.is_file():
+        return [csv_path]
+    return sorted(directory.glob("threads_*/results.csv"))
 
-    inputs = args.run
-    input_dir = None
-    if args.input is not None:
-        if args.input.is_dir():
-            input_dir = args.input
-            csv_path = input_dir / "results.csv"
-            paths = [csv_path] if csv_path.is_file() else sorted(input_dir.glob("threads_*/results.csv"))
-            if not paths:
-                parser.error(f"No benchmark CSV files found in {input_dir}.")
-            inputs = [(None, path) for path in paths] + inputs
-        else:
-            input_dir = args.input.parent
-            inputs = [(None, args.input), *inputs]
-    if not inputs:
-        parser.error("Provide a results directory, a CSV, or at least one --run.")
 
+def grid_directory(csv_path):
+    # A benchmark CSV can sit directly under size_<n> or inside a thread-count directory.
+    directory = csv_path.parent
+    if directory.name.startswith("threads_"):
+        directory = directory.parent
+    if re.fullmatch(r"size_[0-9]+", directory.name):
+        return directory
+    return None
+
+
+def collect_runs(inputs, parser):
     runs = {implementation: {} for implementation in IMPLEMENTATIONS}
     for count_text, filename in inputs:
         try:
@@ -104,7 +102,47 @@ def main():
                 parser.error(f"Duplicate {implementation} measurements for {count} processors.")
             series.setdefault(count, values)
 
-    plot_metrics(runs, args.output_dir or input_dir or Path(inputs[0][1]).parent)
+    return runs
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Plot HeatedPlate metrics from benchmark CSV files.")
+    parser.add_argument("input", nargs="?", type=Path, help="benchmark batch directory, size directory, or CSV")
+    parser.add_argument("--run", nargs=2, action="append", default=[], metavar=("PROCESSORS", "CSV"))
+    parser.add_argument("--output-dir", type=Path, help="root directory for generated plots")
+    args = parser.parse_args()
+
+    inputs = [(count, Path(path)) for count, path in args.run]
+    if args.input is not None:
+        if args.input.is_dir():
+            paths = benchmark_csvs(args.input)
+            for directory in args.input.glob("size_*"):
+                if directory.is_dir() and re.fullmatch(r"size_[0-9]+", directory.name):
+                    paths.extend(benchmark_csvs(directory))
+            if not paths:
+                parser.error(f"No benchmark CSV files found in {args.input}.")
+        else:
+            paths = [args.input]
+        inputs = [(None, path) for path in paths] + inputs
+    if not inputs:
+        parser.error("Provide a results directory, a CSV, or at least one --run.")
+
+    groups = {}
+    for count, path in inputs:
+        directory = grid_directory(path)
+        size = int(directory.name.split("_", 1)[1]) if directory is not None else None
+        groups.setdefault(size, []).append((count, path))
+
+    for size in sorted(groups, key=lambda size: size if size is not None else 0):
+        group = groups[size]
+        first_csv = group[0][1]
+        if size is not None:
+            output_dir = args.output_dir / f"size_{size}" if args.output_dir else grid_directory(first_csv)
+        else:
+            output_dir = args.output_dir or first_csv.parent
+            if args.output_dir is None and args.input is not None and args.input.is_dir():
+                output_dir = args.input
+        plot_metrics(collect_runs(group, parser), output_dir, size)
 
 
 if __name__ == "__main__":

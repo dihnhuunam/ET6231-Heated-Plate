@@ -1,5 +1,6 @@
 # CMake build output
 /build/
+/.opencl/
 
 # Local CMake presets
 /CMakeUserPresets.json
