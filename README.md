@@ -107,7 +107,64 @@ python scripts/plot_metrics.py build/release/results/YYYYMMDD_HH_MM_SS
 
 Pass the timestamped results directory or a CSV path. For a run with both parallel solvers, the script saves `metrics.png` with OpenMP vs Serial on the top row and OpenCL vs Serial on the bottom row. The columns show execution time, speedup, and efficiency. The script also saves `execution_time.png`, `speedup.png`, and `efficiency.png` with the same two-row layout. The two rows share a Y-axis scale for each metric and have independent X-axes. When only one parallel solver is present, the script saves its three plots in that solver’s directory. Each parallel solver also has a `comparison.png` table in its directory. The OpenMP x-axis uses requested thread counts, and the OpenCL x-axis uses work-item counts. Use `--output-dir` to save the images elsewhere.
 
+## Reproduce the report’s Release benchmarks
+
+The report measures a Release build on grids of 256, 512, and 1024. Each grid runs 3 times, with OpenCL on 32, 64, and 128 work-items and OpenMP on 1, 2, 4, 8, and 16 threads. Each configuration reports the median of the 3 runs. `scripts/run_benchmarks.sh` runs this whole series and then combines the runs with `scripts/median_results.py`.
+
+```sh
+cmake --preset release
+scripts/run_benchmarks.sh
+```
+
+The script builds the program, writes every run to `run.log`, and saves the median CSVs in `build/release/results/benchmark_YYYYMMDD_HH_MM_SS/`. That directory gets one `size_<N>/` directory per grid and a `summary.csv` with every measurement. The script exits with an error if any parallel grid differs from Serial. Plot all grids at once:
+
+```sh
+python scripts/plot_metrics.py build/release/results/benchmark_YYYYMMDD_HH_MM_SS
+```
+
+Run `scripts/run_benchmarks.sh --help` to change the grid sizes, repetitions, counts, or output directory. The full series takes about 8 minutes on an 8-core Ryzen 7 7435HS.
+
+### PoCL on AMD Ryzen 7035 CPUs
+
+PoCL 1.8 on Ubuntu 22.04 uses LLVM 11, which does not recognize some newer CPUs such as the Ryzen 7035 series. On those CPUs, OpenCL fails with `unknown target CPU 'generic'`. Pass `--pocl-workaround` to build `tools/pocl_cpu_name.cpp` and preload it. It tells LLVM to compile for Zen 2 (`znver2`) and does not change the project sources or the system packages.
+
+```sh
+scripts/run_benchmarks.sh --pocl-workaround
+```
+
+To use it with a single run:
+
+```sh
+cmake --build --preset release --target pocl_cpu_name
+LD_PRELOAD=$PWD/build/release/libpocl_cpu_name.so ./build/release/ET6231HeatedPlate opencl 256 8
+```
+
+### Count iterations and check the solution
+
+`tools/count_iterations.cpp` repeats the Serial loop with an iteration counter. It checks that its grid matches `HeatPlateSerial` bit for bit, and prints the interior minimum and maximum, the largest left-right asymmetry, and the temperature at (N/2, N/2), which should be close to 75°. It exits with an error if the grids differ.
+
+```sh
+cmake --build --preset release --target count_iterations
+./build/release/count_iterations 500
+```
+
+With N = 500 and ε = 0.001, which are the parameters of the original OpenMP code, it reports 16955 iterations. The other grids report 10181 iterations for 256, 17103 for 512, and 18142 for 1024. Pass a second argument to save the converged grid as raw row-major doubles.
+
+### Edge cases
+
+The report also checks grids with more threads or work-items than interior rows. Each command writes its own results directory, and every `bitwise_equality` row should be `true`.
+
+```sh
+for n in 3 4 10; do
+    ./build/release/ET6231HeatedPlate '[opencl,openmp]' "$n" '[1,4,32,128]' '[1,2,4,8,16]'
+done
+```
+
+Add the `LD_PRELOAD` prefix above if your CPU needs the PoCL workaround.
+
 ## Debug benchmark results
+
+These plots come from an earlier Debug build on a different machine. In a Debug build, the Serial and OpenMP code is not optimized, but PoCL still optimizes the OpenCL kernel, so these plots overstate the OpenCL speedup. Use a Release build to compare the solvers.
 
 The plots below show three metrics for the 512×512 and 1024×1024 grids.
 

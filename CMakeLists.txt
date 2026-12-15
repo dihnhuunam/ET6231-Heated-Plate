@@ -16,3 +16,13 @@ add_executable(${PROJECT_NAME}
     heated_plate_opencl.cpp
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE OpenMP::OpenMP_CXX OpenCL::OpenCL)
+
+# Optional helpers for reproducing the report. They are not part of the default build; build them by name.
+add_executable(count_iterations EXCLUDE_FROM_ALL
+    tools/count_iterations.cpp
+    heated_plate.cpp
+    heat_plate_serial.cpp
+)
+target_include_directories(count_iterations PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_library(pocl_cpu_name SHARED EXCLUDE_FROM_ALL tools/pocl_cpu_name.cpp)
