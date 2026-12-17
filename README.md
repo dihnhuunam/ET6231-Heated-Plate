@@ -162,6 +162,22 @@ done
 
 Add the `LD_PRELOAD` prefix above if your CPU needs the PoCL workaround.
 
+## Release benchmark results
+
+The measurements used in the report are in [`benchmarks/release_20261214/`](benchmarks/release_20261214/). They come from a Release build on an AMD Ryzen 7 7435HS with PoCL 1.8 on the same CPU. That directory holds the raw CSVs of every run, the median CSVs and plots for each grid, the correctness checks, and the iteration counts. Its README lists the machine and a speedup table.
+
+### 256×256 grid
+
+![OpenMP and OpenCL Release benchmark metrics for the 256×256 grid](benchmarks/release_20261214/size_256/metrics.png)
+
+### 512×512 grid
+
+![OpenMP and OpenCL Release benchmark metrics for the 512×512 grid](benchmarks/release_20261214/size_512/metrics.png)
+
+### 1024×1024 grid
+
+![OpenMP and OpenCL Release benchmark metrics for the 1024×1024 grid](benchmarks/release_20261214/size_1024/metrics.png)
+
 ## Debug benchmark results
 
 These plots come from an earlier Debug build on a different machine. In a Debug build, the Serial and OpenMP code is not optimized, but PoCL still optimizes the OpenCL kernel, so these plots overstate the OpenCL speedup. Use a Release build to compare the solvers.

@@ -1,0 +1,14 @@
+N=256 iterations=10181 counting_time=0.589 serial_time=0.560 bitwise_equal_to_HeatPlateSerial=true
+interior_min=0.91682974073128665 interior_max=99.996837448821481 max_left_right_asymmetry=5.68e-14 center=75.03558028265833
+N=500 iterations=16955 counting_time=3.680 serial_time=3.557 bitwise_equal_to_HeatPlateSerial=true
+interior_min=0.65371053970094595 interior_max=99.998119020140962 max_left_right_asymmetry=8.53e-14 center=74.962197038350112
+N=512 iterations=17103 counting_time=4.238 serial_time=4.120 bitwise_equal_to_HeatPlateSerial=true
+interior_min=0.65022049365821222 interior_max=99.998135384731995 max_left_right_asymmetry=8.53e-14 center=74.961632537837076
+N=1024 iterations=18142 counting_time=32.889 serial_time=32.480 bitwise_equal_to_HeatPlateSerial=true
+interior_min=0.62808333852197462 interior_max=99.998243883264507 max_left_right_asymmetry=4.12e-13 center=74.975562308285163
+N=3 iterations=2 counting_time=0.000 serial_time=0.000 bitwise_equal_to_HeatPlateSerial=true
+interior_min=75 interior_max=75 max_left_right_asymmetry=0 center=75
+N=4 iterations=14 counting_time=0.000 serial_time=0.000 bitwise_equal_to_HeatPlateSerial=true
+interior_min=62.499491373697921 interior_max=87.499491373697936 max_left_right_asymmetry=1.42e-14 center=87.499491373697921
+N=10 iterations=91 counting_time=0.000 serial_time=0.000 bitwise_equal_to_HeatPlateSerial=true
+interior_min=22.648652061889322 interior_max=98.627273277201539 max_left_right_asymmetry=2.84e-14 center=79.544034339660016
