@@ -74,6 +74,11 @@ double HeatPlate::maximum_absolute_error(const HeatPlate &reference) const
     return maximum;
 }
 
+const std::vector<std::vector<double>> &HeatPlate::get_temperatures() const
+{
+    return w;
+}
+
 bool HeatPlate::is_bitwise_equal(const HeatPlate &reference) const
 {
     if (M != reference.M || N != reference.N)

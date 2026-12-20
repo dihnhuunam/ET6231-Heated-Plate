@@ -98,6 +98,26 @@ Use one Serial reference for both solvers. Pass the work-item counts for OpenCL 
 
 Each run prints the CSV paths in a timestamped directory under `build/release/results/` or `build/debug/results/`. OpenMP writes `results_openmp.csv`, OpenCL writes `results_opencl.csv`, and a Serial-only run writes `results.csv`. Each CSV includes the Serial measurements and records time in seconds, speedup relative to Serial, and efficiency (speedup divided by the recorded worker count). It also reports the largest temperature difference from Serial and whether the final grids match bit for bit. OpenCL timing includes data transfers and starts after kernel compilation.
 
+## Live demo
+
+`scripts/demo.sh` is a short version of the benchmark for a live presentation. It builds the program first, then solves one 512×512 grid with Serial, OpenMP on 1, 2, 4, and 8 threads, and OpenCL on 128 work-items. OpenCL runs on the CPU through PoCL, as in the report. The script then prints a table of time, speedup, efficiency, and the bit-for-bit check against Serial, with a heat map of the converged plate. The solvers take about 15 seconds on the Ryzen 7 7435HS and need only the Python standard library.
+
+```sh
+scripts/demo.sh
+```
+
+Before the timed part, the script solves a 3×3 grid with OpenCL. If PoCL fails with `unknown target CPU`, the script preloads the PoCL workaround described below. Pass `--pocl-workaround` or `--no-pocl-workaround` to skip this check. The demo also saves the converged temperature of every cell in its results directory:
+
+| File | Contents |
+| --- | --- |
+| `temperature.csv` | One grid row per line, row 0 being the top edge, in °C with 6 decimals |
+| `temperature.html` | Heat map with isotherms that shows the temperature of the cell under the mouse. It needs only a browser |
+| `temperature.png` | The same heat map as an image, for slides. It is written only if Matplotlib is installed |
+
+The CSV holds the Serial grid. Every parallel run is checked bit for bit against it. Pass `--open` to open `temperature.html` in the browser at the end. The main program writes `temperature.csv` when `--save-temperatures` comes before the solver, for example `./build/release/ET6231HeatedPlate --save-temperatures openmp 256 8`. `python3 scripts/temperature_view.py <results directory>` then makes the HTML page and the image.
+
+Pass `--size 256` for a run of about 3 seconds, `--no-opencl` to skip OpenCL, `--plot` to also save `metrics.png` (requires Matplotlib), or `--help` for every option.
+
 ## Plot the results
 
 ```sh

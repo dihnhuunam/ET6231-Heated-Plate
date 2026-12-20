@@ -16,6 +16,8 @@ class HeatPlate
     [[nodiscard]] double get_efficiency(double serial_execution_time) const;
     [[nodiscard]] double maximum_absolute_error(const HeatPlate &reference) const;
     [[nodiscard]] bool is_bitwise_equal(const HeatPlate &reference) const;
+    // Temperatures from the last completed compute(), row 0 being the top (cold) edge.
+    [[nodiscard]] const std::vector<std::vector<double>> &get_temperatures() const;
 
   protected:
     void initialize_temperatures();

@@ -107,12 +107,14 @@ void write_results_rows(std::ostream &csv, const std::vector<const HeatPlate *> 
 
 void print_usage(std::ostream &out, std::string_view program)
 {
-    out << "Usage: " << program << " serial <array_size> 1\n"
-        << "       " << program << " openmp <array_size> <thread_counts>\n"
-        << "       " << program << " opencl <array_size> <work_item_counts>\n"
-        << "       " << program << " '[opencl,openmp]' <array_size> <work_item_counts> <thread_counts>\n"
+    out << "Usage: " << program << " [--save-temperatures] serial <array_size> 1\n"
+        << "       " << program << " [--save-temperatures] openmp <array_size> <thread_counts>\n"
+        << "       " << program << " [--save-temperatures] opencl <array_size> <work_item_counts>\n"
+        << "       " << program
+        << " [--save-temperatures] '[opencl,openmp]' <array_size> <work_item_counts> <thread_counts>\n"
         << "       " << program << " --help\n\n"
         << "array_size is a square grid side length of at least 3.\n"
+        << "--save-temperatures also writes the converged Serial grid to temperature.csv, one grid row per line.\n"
         << "Each count argument is a positive integer or a bracketed list of distinct positive integers.\n"
         << "For both solvers, count arguments follow the order of the solver list.\n\n"
         << "Example: " << program << " '[opencl,openmp]' 256 '[32,64,128]' '[1,2,4,8]'\n";
@@ -215,6 +217,15 @@ try
         return 0;
     }
 
+    // Drop the optional flag so the positional arguments keep their indices.
+    const bool save_temperatures{argc > 1 && std::string_view{argv[1]} == "--save-temperatures"};
+    if (save_temperatures)
+    {
+        argv[1] = argv[0];
+        ++argv;
+        --argc;
+    }
+
     if (argc < 4 || argc > 5)
     {
         print_usage(std::cerr, argv[0]);
@@ -253,6 +264,21 @@ try
     serial.compute();
 
     std::vector<std::pair<std::filesystem::path, std::string>> outputs;
+    if (save_temperatures)
+    {
+        // Every parallel grid is checked bit for bit against this one, so it stands for all solvers.
+        std::ostringstream grid;
+        grid << std::fixed << std::setprecision(6);
+        for (const auto &row : serial.get_temperatures())
+        {
+            for (std::size_t column{0}; column < row.size(); ++column)
+            {
+                grid << (column ? "," : "") << row[column];
+            }
+            grid << '\n';
+        }
+        outputs.emplace_back(results_dir / "temperature.csv", grid.str());
+    }
     for (std::size_t index{0}; index < selected_types.size(); ++index)
     {
         const auto type{selected_types[index]};
